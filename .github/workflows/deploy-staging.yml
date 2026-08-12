@@ -1,0 +1,53 @@
+name: deploy-staging
+
+on:
+  push:
+    branches:
+      - staging
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Copy Environment Configuration
+        env:
+          ENV_MYSQL: ${{ secrets.ENV_STAGING_MYSQL }}
+          ENV_RABBITMQ: ${{ secrets.ENV_STAGING_RABBITMQ }}
+        run: |
+          echo "$ENV_MYSQL" > mysql/.env
+          echo "$ENV_RABBITMQ" > rabbitmq/.env
+
+      # Rsync + ssh exec (khong dung DOCKER_HOST=ssh://...) vi mysql/docker-compose.yml
+      # co bind mount "./init:/docker-entrypoint-initdb.d:ro" - can CLI va daemon cung
+      # may thi duong dan bind mount moi resolve dung. Xem giai thich chi tiet trong
+      # deploy-dev.yml.
+      - name: Sync files & deploy with Docker Stack
+        env:
+          REMOTE_HOST: ${{ secrets.REMOTE_HOST_STAGING }}
+          REMOTE_USER: ${{ secrets.REMOTE_USER_STAGING }}
+          SSH_PORT: ${{ secrets.SSH_PORT_STAGING }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY_STAGING }}
+          REMOTE_DIR: ~/shared-infra/staging
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -p $SSH_PORT $REMOTE_HOST >> ~/.ssh/known_hosts
+
+          ssh -p $SSH_PORT $REMOTE_USER@$REMOTE_HOST "mkdir -p $REMOTE_DIR/mysql $REMOTE_DIR/rabbitmq"
+
+          rsync -az -e "ssh -p $SSH_PORT" mysql/ $REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/mysql/
+          rsync -az -e "ssh -p $SSH_PORT" rabbitmq/ $REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/rabbitmq/
+
+          ssh -p $SSH_PORT $REMOTE_USER@$REMOTE_HOST "\
+            set -o allexport && source $REMOTE_DIR/mysql/.env && set +o allexport && \
+            cd $REMOTE_DIR/mysql && docker compose pull && \
+            docker stack deploy -c docker-compose.yml shared_infra_mysql --detach=true && \
+            set -o allexport && source $REMOTE_DIR/rabbitmq/.env && set +o allexport && \
+            cd $REMOTE_DIR/rabbitmq && docker compose pull && \
+            docker stack deploy -c docker-compose.yml shared_infra_rabbitmq --detach=true && \
+            docker image prune -f"

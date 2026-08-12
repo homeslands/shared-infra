@@ -1,0 +1,28 @@
+name: shared-infra-rabbitmq
+
+volumes:
+  shared_infra_rabbitmq_data:
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - shared_infra_rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    # ports:
+    # - 5672:5672
+    # - 15672:15672 # Management UI
+
+networks:
+  default:
+    external: true
+    name: scoobydoo

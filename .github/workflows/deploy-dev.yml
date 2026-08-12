@@ -1,0 +1,43 @@
+name: deploy-dev
+
+on:
+  push:
+    branches:
+      - dev
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Copy Environment Configuration
+        env:
+          ENV_MYSQL: ${{ secrets.ENV_DEV_MYSQL }}
+          ENV_RABBITMQ: ${{ secrets.ENV_DEV_RABBITMQ }}
+        run: |
+          echo "$ENV_MYSQL" > mysql/.env
+          echo "$ENV_RABBITMQ" > rabbitmq/.env
+
+      - name: Sync files & deploy with Docker Compose
+        env:
+          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
+          REMOTE_USER: ${{ secrets.REMOTE_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_PRIVATE_KEY_DEV: ${{ secrets.SSH_PRIVATE_KEY_DEV }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY_DEV" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -p $SSH_PORT $REMOTE_HOST >> ~/.ssh/known_hosts
+          export DOCKER_HOST="ssh://$REMOTE_USER@$REMOTE_HOST:$SSH_PORT"
+
+          docker compose -f mysql/docker-compose.yml pull
+          docker compose -f mysql/docker-compose.yml up -d
+
+          docker compose -f rabbitmq/docker-compose.yml pull
+          docker compose -f rabbitmq/docker-compose.yml up -d
+
+          docker image prune -f
